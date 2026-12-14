@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0">
+	<title>Повелитель Бездны · Abyss Overlord</title>
+	<style>
+		html, body, #canvas {
+			margin: 0;
+			padding: 0;
+			border: 0;
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+		}
+		body {
+			color: #f4e6c8;
+			background: radial-gradient(circle at 50% 35%, #2a1842 0%, #140c24 58%, #090612 100%);
+			overflow: hidden;
+			touch-action: none;
+			user-select: none;
+			-webkit-user-select: none;
+			-webkit-touch-callout: none;
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+		}
+		#canvas {
+			display: block;
+			user-select: none;
+			-webkit-user-select: none;
+			-webkit-touch-callout: none;
+		}
+		#canvas:focus { outline: none; }
+		#status {
+			position: absolute;
+			inset: 0;
+			display: flex;
+			flex-direction: column;
+			justify-content: center;
+			align-items: center;
+			gap: 16px;
+			background: radial-gradient(circle at 50% 35%, #2d184a 0%, #140b24 58%, #090611 100%);
+			z-index: 20;
+			transition: opacity 0.35s ease;
+		}
+		#status.hidden {
+			opacity: 0;
+			pointer-events: none;
+		}
+		#status-title {
+			font-size: 32px;
+			font-weight: 800;
+			letter-spacing: 1.4px;
+			color: #f6d58e;
+			text-shadow: 0 3px 16px rgba(155, 70, 255, 0.55), 0 2px 4px rgba(0, 0, 0, 0.85);
+			text-transform: uppercase;
+			text-align: center;
+			padding: 0 16px;
+		}
+		#status-sub {
+			font-size: 13px;
+			color: #c5b6df;
+			letter-spacing: 0.6px;
+		}
+		#status-bar-wrap {
+			width: min(360px, 76vw);
+			height: 16px;
+			background: rgba(15, 10, 28, 0.82);
+			border: 1px solid rgba(224, 182, 98, 0.55);
+			border-radius: 999px;
+			padding: 3px;
+			box-shadow: 0 0 20px rgba(138, 66, 255, 0.35), inset 0 2px 6px rgba(0, 0, 0, 0.6);
+		}
+		#status-bar {
+			width: 8%;
+			height: 100%;
+			border-radius: 999px;
+			background: linear-gradient(90deg, #a855f7 0%, #e0a943 60%, #fde68a 100%);
+			transition: width 0.15s ease-out;
+		}
+		#status-notice {
+			display: none;
+			background: rgba(91, 28, 40, 0.94);
+			border: 1px solid #f43f5e;
+			border-radius: 10px;
+			padding: 12px 18px;
+			max-width: 82vw;
+			text-align: center;
+			font-size: 14px;
+		}
+	</style>
+	<link id="-gd-engine-icon" rel="icon" type="image/png" href="index.icon.png" />
+<link rel="apple-touch-icon" href="index.apple-touch-icon.png"/>
+
+</head>
+<body oncontextmenu="return false;">
+	<canvas id="canvas">Your browser does not support HTML5 Canvas.</canvas>
+	<noscript>Включите JavaScript, чтобы запустить игру.</noscript>
+
+	<div id="status">
+		<div id="status-title">ПОВЕЛИТЕЛЬ БЕЗДНЫ</div>
+		<div id="status-sub">Пробуждаем Легион...</div>
+		<div id="status-bar-wrap"><div id="status-bar"></div></div>
+		<div id="status-notice"></div>
+	</div>
+
+<script>
+(() => {
+    const saveKey = "abyss_save_v1";
+    let sdk;
+    let expired = false;
+    let adInProgress = false;
+    let started = false;
+
+    const sdkReady = window.parent === window ? Promise.resolve() : new Promise((resolve) => {
+        const script = document.createElement("script");
+        const timer = setTimeout(() => { expired = true; resolve(); }, 8000);
+        script.src = "https://games.pikabu.ru/sdk/sdk.js";
+        script.async = true;
+        script.onload = async () => {
+            try {
+                if (expired) return;
+                const candidate = await window.PkbSDK.init();
+                if (!expired) sdk = candidate;
+                resolve();
+            } catch (error) {
+                console.warn("Пикабу Игры: запуск в автономном режиме", error);
+                resolve();
+            } finally {
+                clearTimeout(timer);
+            }
+        };
+        script.onerror = () => { clearTimeout(timer); resolve(); };
+        document.head.append(script);
+    });
+
+    window.pikabuGame = {
+        ready: sdkReady,
+        hostActive: () => Boolean(sdk),
+        playerKey() {
+            return sdk?.player?.id == null ? "" : encodeURIComponent(String(sdk.player.id));
+        },
+        observeVisibility(setHidden) {
+            const update = () => setHidden(document.hidden);
+            document.addEventListener("visibilitychange", update);
+            update();
+        },
+        async gameReady() {
+            if (!sdk || started) return;
+            started = true;
+            await sdk.gameStarted();
+        },
+        loadProgress() {
+            try {
+                const saved = sdk?.storage?.get(saveKey);
+                return typeof saved === "string" ? saved : "";
+            } catch {
+                return "";
+            }
+        },
+        saveProgress(raw) {
+            try {
+                if (!sdk?.storage) return;
+                const current = sdk.storage.get(saveKey);
+                if (current === raw) return;
+                const value = { ...sdk.storage.getAll(), [saveKey]: raw };
+                if (new TextEncoder().encode(JSON.stringify(value)).byteLength <= 200000) {
+                    sdk.storage.set(saveKey, raw);
+                }
+            } catch (error) {
+                console.warn("Сохранение на устройстве доступно", error);
+            }
+        },
+        async showAd(kind, setPause, completed) {
+            const ad = sdk?.ads?.[kind];
+            if (adInProgress || !started || !ad?.isSupported) return completed(false);
+            adInProgress = true;
+            let paused = false;
+            let reward = false;
+            try {
+                if (await ad.canShow()) {
+                    paused = true;
+                    setPause(true);
+                    const result = await ad.show();
+                    reward = kind === "rewarded" && result?.reward === true;
+                }
+            } catch (error) {
+                console.warn("Реклама недоступна", error);
+            } finally {
+                try { if (paused) setPause(false); }
+                finally { adInProgress = false; completed(reward); }
+            }
+        },
+    };
+})();
+</script>
+	<script src="index.js"></script>
+	<script>
+		(function () {
+			const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":155002728,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+			const ENGINE = new Engine(GODOT_CONFIG);
+			const canvas = document.getElementById("canvas");
+			const statusOverlay = document.getElementById("status");
+			const statusBar = document.getElementById("status-bar");
+			const statusNotice = document.getElementById("status-notice");
+
+			canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+
+			const assets = fetch("build-assets.json").then((response) => {
+				if (!response.ok) throw new Error("Список файлов игры недоступен.");
+				return response.json();
+			});
+
+			window.loadAbyssWasm = async function () {
+				const { wasm } = await assets;
+				const response = await fetch(wasm);
+				if (!response.ok) throw new Error("Не удалось загрузить игровой движок.");
+				return new Response(response.body.pipeThrough(new DecompressionStream("gzip")), {
+					headers: { "Content-Type": "application/wasm" },
+				});
+			};
+
+			async function boot() {
+				const { parts, size } = await assets;
+				const pack = new Uint8Array(size);
+				let offset = 0;
+				for (const part of parts) {
+					const response = await fetch(part);
+					if (!response.ok) throw new Error("Не удалось загрузить ресурсы игры.");
+					const reader = response.body.getReader();
+					for (;;) {
+						const { value, done } = await reader.read();
+						if (done) break;
+						pack.set(value, offset);
+						offset += value.length;
+						statusBar.style.width = Math.round(offset / size * 100) + "%";
+					}
+				}
+				if (offset !== size) throw new Error("Загрузка прервалась. Обновите страницу.");
+				await ENGINE.preloadFile(pack.buffer, "index.pck");
+			}
+			Promise.all([boot(), ENGINE.init(GODOT_CONFIG.executable), window.pikabuGame.ready])
+			.then(() => ENGINE.start({ args: ["--main-pack", "index.pck", ...(GODOT_CONFIG.args || [])] }))
+			.then(function () {
+				window.pikabuGame.gameReady().catch(console.warn);
+				statusBar.style.width = "100%";
+				statusOverlay.classList.add("hidden");
+				setTimeout(function () { statusOverlay.style.display = "none"; }, 400);
+				canvas.focus();
+			}).catch(function (err) {
+				statusNotice.style.display = "block";
+				statusNotice.textContent = (err && err.message) ? err.message : String(err);
+			});
+		})();
+	</script>
+</body>
+</html>
+
